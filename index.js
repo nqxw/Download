@@ -123,30 +123,6 @@ function _object_spread(target) {
     }
     return target;
 }
-function ownKeys(object, enumerableOnly) {
-    var keys = Object.keys(object);
-    if (Object.getOwnPropertySymbols) {
-        var symbols = Object.getOwnPropertySymbols(object);
-        if (enumerableOnly) {
-            symbols = symbols.filter(function(sym) {
-                return Object.getOwnPropertyDescriptor(object, sym).enumerable;
-            });
-        }
-        keys.push.apply(keys, symbols);
-    }
-    return keys;
-}
-function _object_spread_props(target, source) {
-    source = source != null ? source : {};
-    if (Object.getOwnPropertyDescriptors) {
-        Object.defineProperties(target, Object.getOwnPropertyDescriptors(source));
-    } else {
-        ownKeys(Object(source)).forEach(function(key) {
-            Object.defineProperty(target, key, Object.getOwnPropertyDescriptor(source, key));
-        });
-    }
-    return target;
-}
 function _possible_constructor_return(self, call) {
     if (call && (_type_of(call) === "object" || typeof call === "function")) {
         return call;
@@ -394,7 +370,7 @@ var download = (()=>{
         }));
     }
     var store = vendetta.plugin.storage;
-    var BUILD = "build 2026-12-19 a";
+    var BUILD = "build 2026-12-19 b";
     var KINDS = [
         [
             "video",
@@ -435,8 +411,29 @@ var download = (()=>{
             "Best available"
         ]
     ];
+    var AFTER = [
+        [
+            "buttons",
+            "Show the buttons"
+        ],
+        [
+            "save",
+            "Save to my phone right away"
+        ]
+    ];
+    var SAVERS = [
+        [
+            "gallery",
+            "Into the gallery (Discord's saver)"
+        ],
+        [
+            "screen",
+            "Choose the folder (save screen)"
+        ]
+    ];
     var FORMAT_WORD = /^(mp4|webm|video|mp3|audio|song|ogg|wav|opus)$/i;
     var MAX_HISTORY = 20;
+    var MAX_COPY_BYTES = 40 * 1024 * 1024;
     var SelectedChannelStore = (()=>{
         try {
             return bunny.metro.findByStoreName("SelectedChannelStore");
@@ -446,6 +443,21 @@ var download = (()=>{
     })();
     var messageUtil = bunny.metro.common.messageUtil;
     var clipboard = bunny.metro.common.clipboard;
+    var find = function() {
+        for(var _len = arguments.length, props = new Array(_len), _key = 0; _key < _len; _key++){
+            props[_key] = arguments[_key];
+        }
+        try {
+            return bunny.metro.findByProps(...props);
+        } catch (e) {
+            return void 0;
+        }
+    };
+    var kindOk = (k)=>KINDS.some((param)=>{
+            var [v] = param;
+            return v === k;
+        });
+    var currentKind = ()=>kindOk(store.kind) ? String(store.kind) : "video";
     function kindOf(word) {
         var w = String(word !== null && word !== void 0 ? word : "").toLowerCase();
         if (w === "mp3" || w === "audio" || w === "song") return "mp3";
@@ -484,7 +496,10 @@ var download = (()=>{
         var _store_server;
         var s = String((_store_server = store.server) !== null && _store_server !== void 0 ? _store_server : "").trim().replace(/\/+$/, "");
         if (!s) return "";
-        if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+        if (!/^https?:\/\//i.test(s)) {
+            var host = s.split("/")[0];
+            s = (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?$/i.test(host) || /:\d+$/.test(host) ? "http://" : "https://") + s;
+        }
         return s;
     }
     var timed = (work, ms, what)=>new Promise((resolve, reject)=>{
@@ -498,25 +513,20 @@ var download = (()=>{
             });
         });
     function explain(code) {
-        if (/api\.auth/.test(code)) return "This instance needs an API key, or doesn't accept requests from apps. Use your own instance, or one whose owner gave you a key.";
+        if (/auth\.key\.(not_found|invalid)|auth.*invalid/.test(code)) return "The API key was refused. Check it against the instance's keys.json.";
+        if (/api\.auth/.test(code)) return "This instance needs an API key, or doesn't accept requests from apps. Type the key under Instance, or use your own instance.";
         if (/rate_exceeded/.test(code)) return "Too many requests. Wait a minute and try again.";
         if (/link\.(invalid|unsupported)|service\.unsupported/.test(code)) return "That link isn't one this instance can download.";
         if (/too_long|duration/.test(code)) return "That video is longer than this instance allows.";
         if (/(private|unavailable|age|login|region)/.test(code)) return "That video is private, unavailable here, age-restricted or needs a sign-in. This plugin doesn't get around that.";
-        if (/youtube/.test(code)) return "The instance couldn't get that YouTube video right now (YouTube often blocks instances). Try another instance or again later.";
+        if (/youtube/.test(code)) return "The instance couldn't get that YouTube video right now (YouTube often blocks instances). Try again later.";
         if (/fetch|empty|no_matching/.test(code)) return "The instance couldn't find a downloadable file at that link.";
         return 'The instance answered with "'.concat(code, '".');
     }
-    function fetchFile(url, kind) {
+    function ask(body) {
         return _async_to_generator(function*() {
-            var _data_error;
             var base = serverBase();
             if (!base) throw new Problem("Type a cobalt instance address first (see Instance below)");
-            var audio = kind !== "video";
-            var quality = QUALITIES.some((param)=>{
-                var [q] = param;
-                return q === store.quality;
-            }) ? String(store.quality) : "1080";
             var headers = {
                 Accept: "application/json",
                 "Content-Type": "application/json"
@@ -529,38 +539,48 @@ var download = (()=>{
                 response = yield timed(fetch(base + "/", {
                     method: "POST",
                     headers,
-                    body: JSON.stringify(audio ? {
-                        url,
-                        downloadMode: "audio",
-                        audioFormat: kind,
-                        localProcessing: "disabled"
-                    } : {
-                        url,
-                        downloadMode: "auto",
-                        videoQuality: quality,
-                        localProcessing: "disabled"
-                    })
+                    body: JSON.stringify(body)
                 }), 6e4, "The instance");
             } catch (e) {
                 if (e instanceof Problem) throw e;
-                throw new Problem(base.startsWith("http://") ? "The instance couldn't be reached. Phones usually block plain http:// addresses; use an https:// address." : "The instance couldn't be reached. Check the address and your connection.");
+                throw new Problem(base.startsWith("http://") ? "The instance couldn't be reached. Check the address and port and that the server is running. If those are right, Android may be blocking plain http:// addresses; an https:// address avoids that." : "The instance couldn't be reached. Check the address and your connection.");
             }
             var data = null;
             try {
                 data = yield response.json();
             } catch (e) {}
-            if (response.status === 401 || response.status === 403) throw new Problem(explain("api.auth"));
             if (response.status === 429) throw new Problem(explain("rate_exceeded"));
+            if (!data && (response.status === 401 || response.status === 403)) throw new Problem(explain("api.auth"));
             if (!data) throw new Problem("The instance answered ".concat(response.status, " without a readable reply. Is the address a cobalt instance's API?"));
+            return data;
+        })();
+    }
+    function fetchFile(url, kind) {
+        return _async_to_generator(function*() {
+            var _data_error;
+            var audio = kind !== "video";
+            var quality = QUALITIES.some((param)=>{
+                var [q] = param;
+                return q === store.quality;
+            }) ? String(store.quality) : "1080";
+            var data = yield ask(audio ? {
+                url,
+                downloadMode: "audio",
+                audioFormat: kind,
+                localProcessing: "disabled"
+            } : {
+                url,
+                downloadMode: "auto",
+                videoQuality: quality,
+                localProcessing: "disabled"
+            });
             var _data_error_code;
             if (data.status === "error") throw new Problem(explain(String((_data_error_code = (_data_error = data.error) === null || _data_error === void 0 ? void 0 : _data_error.code) !== null && _data_error_code !== void 0 ? _data_error_code : "unknown")));
             var _data_filename;
             if (data.status === "tunnel" || data.status === "redirect") return [
                 {
                     link: String(data.url),
-                    name: String((_data_filename = data.filename) !== null && _data_filename !== void 0 ? _data_filename : "file"),
-                    size: 0,
-                    expires: 0
+                    name: String((_data_filename = data.filename) !== null && _data_filename !== void 0 ? _data_filename : "file")
                 }
             ];
             if (data.status === "picker" && Array.isArray(data.picker)) {
@@ -568,17 +588,13 @@ var download = (()=>{
                     var _p_type;
                     return {
                         link: p.url,
-                        name: "".concat((_p_type = p.type) !== null && _p_type !== void 0 ? _p_type : "item", " ").concat(i + 1),
-                        size: 0,
-                        expires: 0
+                        name: "".concat((_p_type = p.type) !== null && _p_type !== void 0 ? _p_type : "item", " ").concat(i + 1).concat(p.type === "video" ? ".mp4" : p.type === "gif" ? ".gif" : ".jpg")
                     };
                 });
-                var _data_audioFilename;
+                var _data_audioFilename, _data_audioFilename1;
                 if (data.audio && typeof data.audio === "string") items.push({
                     link: data.audio,
-                    name: String((_data_audioFilename = data.audioFilename) !== null && _data_audioFilename !== void 0 ? _data_audioFilename : "audio"),
-                    size: 0,
-                    expires: 0
+                    name: String((_data_audioFilename = data.audioFilename) !== null && _data_audioFilename !== void 0 ? _data_audioFilename : "audio") + (/\.\w{2,4}$/.test(String((_data_audioFilename1 = data.audioFilename) !== null && _data_audioFilename1 !== void 0 ? _data_audioFilename1 : "")) ? "" : ".mp3")
                 });
                 if (items.length) return items;
             }
@@ -586,10 +602,176 @@ var download = (()=>{
             throw new Problem("The instance sent a reply this plugin doesn't understand.");
         })();
     }
+    function probe() {
+        return _async_to_generator(function*() {
+            var _reply_error;
+            var base = serverBase();
+            if (!base) throw new Problem("Type a cobalt instance address first");
+            var response;
+            try {
+                response = yield timed(fetch(base + "/", {
+                    headers: {
+                        Accept: "application/json"
+                    }
+                }), 15e3, "The instance");
+            } catch (e) {
+                if (e instanceof Problem) throw e;
+                throw new Problem(base.startsWith("http://") ? "Couldn't reach it. Check the address and port and that the server is running. Android may also be blocking plain http:// addresses." : "Couldn't reach it. Check the address and your connection.");
+            }
+            var info = null;
+            try {
+                info = yield response.json();
+            } catch (e) {}
+            if (!(info === null || info === void 0 ? void 0 : info.cobalt)) throw new Problem("That address answers, but it doesn't look like a cobalt instance's API.");
+            var reply = yield ask({
+                url: "https://example.invalid/"
+            });
+            var _reply_error_code;
+            var code = String((_reply_error_code = reply === null || reply === void 0 ? void 0 : (_reply_error = reply.error) === null || _reply_error === void 0 ? void 0 : _reply_error.code) !== null && _reply_error_code !== void 0 ? _reply_error_code : "");
+            var _info_cobalt_version;
+            if (/auth/.test(code)) return "The instance is there (cobalt ".concat((_info_cobalt_version = info.cobalt.version) !== null && _info_cobalt_version !== void 0 ? _info_cobalt_version : "", "), but: ").concat(explain(code));
+            var _info_cobalt_version1;
+            return "Connected. cobalt ".concat((_info_cobalt_version1 = info.cobalt.version) !== null && _info_cobalt_version1 !== void 0 ? _info_cobalt_version1 : "", ", and the key works.");
+        })();
+    }
+    function nativeModule() {
+        for(var _len = arguments.length, names = new Array(_len), _key = 0; _key < _len; _key++){
+            names[_key] = arguments[_key];
+        }
+        for (var name of names){
+            var _globalThis_nativeModuleProxy;
+            try {
+                var _globalThis___turboModuleProxy, _globalThis;
+                var turbo = (_globalThis___turboModuleProxy = (_globalThis = globalThis).__turboModuleProxy) === null || _globalThis___turboModuleProxy === void 0 ? void 0 : _globalThis___turboModuleProxy.call(_globalThis, name);
+                if (turbo) return turbo;
+            } catch (e) {}
+            var legacy = (_globalThis_nativeModuleProxy = globalThis.nativeModuleProxy) === null || _globalThis_nativeModuleProxy === void 0 ? void 0 : _globalThis_nativeModuleProxy[name];
+            if (legacy) return legacy;
+        }
+        return void 0;
+    }
+    var fileModule = ()=>nativeModule("NativeFileModule", "RTNFileManager", "DCDFileManager");
+    var safeName = (name, fallback)=>{
+        var cleaned = String(name || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+        var text = cleaned.length > 120 ? cleaned.slice(-120) : cleaned;
+        return text || fallback;
+    };
+    var MIME = {
+        mp4: "video/mp4",
+        webm: "video/webm",
+        mkv: "video/x-matroska",
+        mp3: "audio/mpeg",
+        ogg: "audio/ogg",
+        opus: "audio/ogg",
+        wav: "audio/wav",
+        gif: "image/gif",
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        png: "image/png",
+        webp: "image/webp"
+    };
+    var mimeOf = (name)=>{
+        var _name_split_pop, _MIME__toLowerCase;
+        return (_MIME__toLowerCase = MIME[((_name_split_pop = name.split(".").pop()) !== null && _name_split_pop !== void 0 ? _name_split_pop : "").toLowerCase()]) !== null && _MIME__toLowerCase !== void 0 ? _MIME__toLowerCase : "application/octet-stream";
+    };
+    function downloadBlob(url, onPercent) {
+        return new Promise((resolve, reject)=>{
+            var xhr = new XMLHttpRequest();
+            xhr.open("GET", url);
+            xhr.responseType = "blob";
+            xhr.timeout = 15 * 60 * 1e3;
+            xhr.onprogress = (e)=>{
+                if ((e === null || e === void 0 ? void 0 : e.lengthComputable) && e.total > 0) onPercent(Math.min(100, Math.round(e.loaded / e.total * 100)));
+            };
+            xhr.onload = ()=>xhr.status >= 200 && xhr.status < 300 && xhr.response ? resolve(xhr.response) : reject(new Problem(xhr.status === 404 || xhr.status === 403 ? "The instance's link has already expired. Get a new link and save it right away." : "The file couldn't be fetched (".concat(xhr.status, ")")));
+            xhr.onerror = ()=>reject(new Problem("The file couldn't be fetched. The link may have expired; get a new one."));
+            xhr.ontimeout = ()=>reject(new Problem("The download took too long"));
+            xhr.send();
+        });
+    }
+    function toBase64(blob) {
+        return new Promise((resolve, reject)=>{
+            var reader = new FileReader();
+            reader.onload = ()=>{
+                var _reader_result;
+                var data = String((_reader_result = reader.result) !== null && _reader_result !== void 0 ? _reader_result : "");
+                resolve(data.slice(data.indexOf(",") + 1));
+            };
+            reader.onerror = ()=>reject(new Problem("The file couldn't be read"));
+            reader.readAsDataURL(blob);
+        });
+    }
+    function saveWithSaveAs(item, onNote) {
+        return _async_to_generator(function*() {
+            var files = fileModule();
+            var picker = find("pick", "keepLocalCopy", "saveDocuments");
+            if (!(files === null || files === void 0 ? void 0 : files.writeFile) || typeof (picker === null || picker === void 0 ? void 0 : picker.saveDocuments) !== "function") throw new Problem('This version of the app has no way to save a file from a plugin. Use "Open or save" instead.');
+            onNote("Downloading\u2026");
+            var blob = yield downloadBlob(item.link, (p)=>onNote("Downloading… ".concat(p, "%")));
+            try {
+                var _files_getConstants;
+                if (blob.size > MAX_COPY_BYTES) throw new Problem("That file is ".concat(Math.round(blob.size / 1048576), " MB, more than the ").concat(MAX_COPY_BYTES / 1048576, ' MB that can be saved from inside the app. Use "Open or save" instead.'));
+                onNote("Preparing the file\u2026");
+                var name = safeName(item.name, "download");
+                var relative = "download-plugin/".concat(Date.now().toString(36), "/").concat(name);
+                var written = yield files.writeFile("cache", relative, (yield toBase64(blob)), "base64");
+                var cache = (_files_getConstants = files.getConstants) === null || _files_getConstants === void 0 ? void 0 : _files_getConstants.call(files).CacheDirPath;
+                var path = typeof written === "string" && written.startsWith("/") ? written : "".concat(cache, "/").concat(relative);
+                var uri = "file://".concat(path.split("/").map(encodeURIComponent).join("/"));
+                try {
+                    onNote("Choose where to save it\u2026");
+                    var [saved] = yield picker.saveDocuments({
+                        sourceUris: [
+                            uri
+                        ],
+                        copy: true,
+                        mimeType: mimeOf(name),
+                        fileName: name
+                    });
+                    if (saved === null || saved === void 0 ? void 0 : saved.error) throw new Problem(String(saved.error));
+                    return "Saved ".concat(name);
+                } catch (e) {
+                    var _picker_errorCodes;
+                    var code = e === null || e === void 0 ? void 0 : e.code;
+                    if (code === ((_picker_errorCodes = picker.errorCodes) === null || _picker_errorCodes === void 0 ? void 0 : _picker_errorCodes.OPERATION_CANCELED) || code === "OPERATION_CANCELED" || code === "DOCUMENT_PICKER_CANCELED") return "Cancelled";
+                    throw e;
+                } finally{
+                    try {
+                        Promise.resolve(files.removeFile("cache", relative)).catch(()=>{});
+                    } catch (e) {}
+                }
+            } finally{
+                try {
+                    var _blob_close;
+                    (_blob_close = blob.close) === null || _blob_close === void 0 ? void 0 : _blob_close.call(blob);
+                } catch (e) {}
+            }
+        })();
+    }
+    function saveToPhone(item, kind, onNote) {
+        return _async_to_generator(function*() {
+            var video = kind === "video" && !/\.(mp3|ogg|wav|opus|m4a)$/i.test(item.name);
+            var saver = video && store.saver !== "screen" ? find("downloadMediaAsset") : void 0;
+            if (typeof (saver === null || saver === void 0 ? void 0 : saver.downloadMediaAsset) === "function") {
+                try {
+                    onNote("Saving to your phone\u2026");
+                    yield saver.downloadMediaAsset(item.link, 0);
+                    return "Saved ".concat(safeName(item.name, "the video"), ". Look in your gallery or Downloads.");
+                } catch (e) {
+                    vendetta.logger.warn("Download: Discord's media saver failed, using the save screen", e);
+                }
+            }
+            return saveWithSaveAs(item, onNote);
+        })();
+    }
     function history() {
         try {
             var list = JSON.parse(String(store.history || "[]"));
-            return Array.isArray(list) ? list.filter((e)=>e && typeof e.link === "string").slice(0, MAX_HISTORY) : [];
+            return Array.isArray(list) ? list.filter((e)=>e && typeof e.url === "string" && typeof e.name === "string").map((e)=>({
+                    url: e.url,
+                    kind: kindOk(e.kind) ? e.kind : "video",
+                    name: e.name
+                })).slice(0, MAX_HISTORY) : [];
         } catch (e) {
             return [];
         }
@@ -599,59 +781,28 @@ var download = (()=>{
     };
     var remember = (entry)=>saveHistory([
             entry,
-            ...history().filter((e)=>e.link !== entry.link)
+            ...history().filter((e)=>!(e.url === entry.url && e.kind === entry.kind))
         ]);
-    var expired = (e)=>!!e.expires && e.expires * 1e3 < Date.now();
     var run = {
         phase: "idle",
         text: ""
     };
+    var note = "";
     var listeners = /* @__PURE__ */ new Set();
-    var setRun = (next)=>{
-        run = next;
-        listeners.forEach((f)=>{
+    var changed = ()=>listeners.forEach((f)=>{
             try {
                 f();
             } catch (e) {}
         });
+    var setRun = (next)=>{
+        run = next;
+        note = "";
+        changed();
     };
-    function startFromSettings(rawUrl, kind) {
-        return _async_to_generator(function*() {
-            if (run.phase === "working") return;
-            var { url } = parseInput(rawUrl);
-            if (!url) return setRun({
-                phase: "failed",
-                text: "Paste a link that starts with http:// or https://"
-            });
-            if (isSpotify(url)) return setRun({
-                phase: "failed",
-                text: SPOTIFY_NOTE
-            });
-            setRun({
-                phase: "working",
-                text: "Asking the instance\u2026",
-                url
-            });
-            try {
-                var results = yield fetchFile(url, kind);
-                results.forEach((r)=>remember(_object_spread_props(_object_spread({}, r), {
-                        url
-                    })));
-                setRun({
-                    phase: "done",
-                    text: results.length > 1 ? "".concat(results.length, " files") : results[0].name,
-                    results,
-                    url
-                });
-            } catch (e) {
-                var _e_message;
-                setRun({
-                    phase: "failed",
-                    text: String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e)
-                });
-            }
-        })();
-    }
+    var setNote = (text)=>{
+        note = text;
+        changed();
+    };
     var currentChannel = ()=>{
         try {
             var _SelectedChannelStore_getChannelId;
@@ -686,6 +837,65 @@ var download = (()=>{
             vendetta.logger.warn("Download: couldn't open the link", e);
         }
     };
+    var saving = false;
+    function saveItem(item, kind) {
+        return _async_to_generator(function*() {
+            if (saving) return;
+            saving = true;
+            try {
+                var message = yield saveToPhone(item, kind, setNote);
+                setNote(message);
+                toast(message);
+            } catch (e) {
+                var _e_message;
+                var message1 = String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e);
+                setNote(message1);
+                toast(message1);
+            } finally{
+                saving = false;
+                changed();
+            }
+        })();
+    }
+    function startFromSettings(rawUrl, kind) {
+        return _async_to_generator(function*() {
+            if (run.phase === "working") return;
+            var { url } = parseInput(rawUrl);
+            if (!url) return setRun({
+                phase: "failed",
+                text: "Paste a link that starts with http:// or https://"
+            });
+            if (isSpotify(url)) return setRun({
+                phase: "failed",
+                text: SPOTIFY_NOTE
+            });
+            setRun({
+                phase: "working",
+                text: "Asking the instance\u2026"
+            });
+            try {
+                var results = yield fetchFile(url, kind);
+                remember({
+                    url,
+                    kind,
+                    name: results[0].name
+                });
+                setRun({
+                    phase: "done",
+                    text: results.length > 1 ? "".concat(results.length, " files") : results[0].name,
+                    results,
+                    kind
+                });
+                if (store.auto === "save") for (var item of results)yield saveItem(item, kind);
+            } catch (e) {
+                var _e_message;
+                setRun({
+                    phase: "failed",
+                    text: String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e)
+                });
+            }
+        })();
+    }
     function Button(param) {
         var { label, onPress, disabled, wide } = param;
         return /* @__PURE__ */ React.createElement(RN.Pressable, {
@@ -712,7 +922,7 @@ var download = (()=>{
         }, label));
     }
     function Field(param) {
-        var { label, value, onChange, note, secret } = param;
+        var { label, value, onChange, note: hint, secret } = param;
         var [text, setText] = React.useState(value);
         var mine = React.useRef(value);
         React.useEffect(()=>{
@@ -753,9 +963,9 @@ var download = (()=>{
                 setText(next);
                 onChange(next);
             }
-        }), note ? /* @__PURE__ */ React.createElement(Text, {
+        }), hint ? /* @__PURE__ */ React.createElement(Text, {
             variant: "text-sm/medium"
-        }, note) : null, /* @__PURE__ */ React.createElement(Button, {
+        }, hint) : null, /* @__PURE__ */ React.createElement(Button, {
             label: "Clear",
             disabled: !text,
             onPress: ()=>{
@@ -765,31 +975,8 @@ var download = (()=>{
             }
         }));
     }
-    function probe() {
-        return _async_to_generator(function*() {
-            var base = serverBase();
-            if (!base) throw new Problem("Type a cobalt instance address first");
-            var response;
-            try {
-                response = yield timed(fetch(base + "/", {
-                    headers: {
-                        Accept: "application/json"
-                    }
-                }), 15e3, "The instance");
-            } catch (e) {
-                if (e instanceof Problem) throw e;
-                throw new Problem(base.startsWith("http://") ? "Couldn't reach it. Phones usually block plain http:// addresses; use https://." : "Couldn't reach it. Check the address and your connection.");
-            }
-            var data = null;
-            try {
-                data = yield response.json();
-            } catch (e) {}
-            if (!(data === null || data === void 0 ? void 0 : data.cobalt)) throw new Problem("That address answers, but it doesn't look like a cobalt instance's API.");
-            var _data_cobalt_version;
-            return "Connected. cobalt ".concat((_data_cobalt_version = data.cobalt.version) !== null && _data_cobalt_version !== void 0 ? _data_cobalt_version : "").concat(data.cobalt.durationLimit ? ", videos up to ".concat(Math.round(data.cobalt.durationLimit / 60), " minutes") : "");
-        })();
-    }
     function Settings() {
+        var _run_results;
         vendetta.storage.useProxy(store);
         var [, redraw] = React.useState(0);
         var [link, setLink] = React.useState("");
@@ -801,12 +988,11 @@ var download = (()=>{
                 listeners.delete(f);
             };
         }, []);
-        var kind = KINDS.some((param)=>{
-            var [k] = param;
-            return k === store.kind;
-        }) ? String(store.kind) : "video";
+        var kind = currentKind();
         var list = history();
         var working = run.phase === "working";
+        var _run_results_length;
+        var many = ((_run_results_length = (_run_results = run.results) === null || _run_results === void 0 ? void 0 : _run_results.length) !== null && _run_results_length !== void 0 ? _run_results_length : 0) > 1;
         var _store_server, _store_key;
         return /* @__PURE__ */ React.createElement(RN.ScrollView, {
             contentContainerStyle: {
@@ -818,8 +1004,8 @@ var download = (()=>{
         }, /* @__PURE__ */ React.createElement(TableRowGroup, {
             title: "Download (".concat(BUILD, ")")
         }, /* @__PURE__ */ React.createElement(TableRow, {
-            label: "Gets a file link for a video or audio link",
-            subLabel: "It asks a cobalt instance (an open-source download service) that you choose below. Nothing is installed or run by you, and your Discord account token is never used."
+            label: "Gets a file for a video or audio link",
+            subLabel: "It asks a cobalt instance (an open-source download service) that you choose below, then you can save the file on your phone. Your Discord account token is never used."
         })), /* @__PURE__ */ React.createElement(Stack, {
             spacing: 12
         }, /* @__PURE__ */ React.createElement(Field, {
@@ -851,10 +1037,24 @@ var download = (()=>{
             onPick: (v)=>{
                 store.quality = v;
             }
-        }) : null, /* @__PURE__ */ React.createElement(Button, {
+        }) : null, /* @__PURE__ */ React.createElement(Choice, {
+            title: "Where videos are saved",
+            value: store.saver === "screen" ? "screen" : "gallery",
+            options: SAVERS,
+            onPick: (v)=>{
+                store.saver = v;
+            }
+        }), /* @__PURE__ */ React.createElement(Choice, {
+            title: "When the file is ready",
+            value: store.auto === "save" ? "save" : "buttons",
+            options: AFTER,
+            onPick: (v)=>{
+                store.auto = v;
+            }
+        }), /* @__PURE__ */ React.createElement(Button, {
             wide: true,
-            label: working ? "Working\u2026" : "Get the file link",
-            disabled: working,
+            label: working ? "Working\u2026" : "Download",
+            disabled: working || saving,
             onPress: ()=>{
                 var parsed = parseInput(link);
                 var _parsed_kind;
@@ -864,16 +1064,26 @@ var download = (()=>{
             title: run.phase === "done" ? "Ready" : run.phase === "failed" ? "It didn't work" : "Working"
         }, /* @__PURE__ */ React.createElement(TableRow, {
             label: run.text
-        }), run.phase === "done" && run.results ? run.results.map((r, n)=>/* @__PURE__ */ React.createElement(React.Fragment, {
+        }), note ? /* @__PURE__ */ React.createElement(TableRow, {
+            label: note
+        }) : null, run.phase === "done" && run.results ? run.results.map((r, n)=>/* @__PURE__ */ React.createElement(React.Fragment, {
                 key: r.link
             }, /* @__PURE__ */ React.createElement(TableRow, {
-                label: run.results.length > 1 ? "Copy link: ".concat(r.name) : "Copy link",
+                label: many ? "Save to phone: ".concat(r.name) : "Save to phone",
+                subLabel: n === 0 && !note ? run.kind === "video" ? store.saver === "screen" ? "Opens Android's save screen" : "Saves the video to your gallery" : "Opens Android's save screen" : void 0,
+                onPress: ()=>{
+                    var _run_kind;
+                    saveItem(r, (_run_kind = run.kind) !== null && _run_kind !== void 0 ? _run_kind : kind);
+                }
+            }), /* @__PURE__ */ React.createElement(TableRow, {
+                label: many ? "Copy link: ".concat(r.name) : "Copy link",
+                subLabel: n === 0 ? "The link stops working after a short while" : void 0,
                 onPress: ()=>{
                     copy(r.link);
                     toast("Link copied");
                 }
             }), /* @__PURE__ */ React.createElement(TableRow, {
-                label: run.results.length > 1 ? "Send to the chat I was last in: ".concat(r.name) : "Send link to the chat I was last in",
+                label: many ? "Send to the chat I was last in: ".concat(r.name) : "Send link to the chat I was last in",
                 subLabel: currentChannel() ? void 0 : "Open a chat first",
                 onPress: ()=>{
                     var id = currentChannel();
@@ -883,24 +1093,19 @@ var download = (()=>{
                     }
                 }
             }), /* @__PURE__ */ React.createElement(TableRow, {
-                label: run.results.length > 1 ? "Open or save: ".concat(r.name) : "Open or save",
-                subLabel: n === 0 ? "Opens it in your browser, where you can save the file" : void 0,
+                label: many ? "Open in browser: ".concat(r.name) : "Open in browser",
                 onPress: ()=>open(r.link)
             }))) : null) : null, /* @__PURE__ */ React.createElement(TableRowGroup, {
             title: "Recent"
         }, list.length === 0 ? /* @__PURE__ */ React.createElement(TableRow, {
             label: "Nothing yet"
         }) : list.map((e)=>/* @__PURE__ */ React.createElement(TableRow, {
-                key: e.link,
+                key: "".concat(e.kind, "|").concat(e.url),
                 label: e.name,
-                subLabel: "Tap to copy the link. Links from an instance stop working after a short while.",
+                subLabel: "".concat(e.url, "\nTap to fill this in again"),
                 onPress: ()=>{
-                    if (expired(e)) {
-                        saveHistory(history().filter((x)=>x.link !== e.link));
-                        return;
-                    }
-                    copy(e.link);
-                    toast("Link copied");
+                    setLink(e.url);
+                    store.kind = e.kind;
                 }
             })), list.length ? /* @__PURE__ */ React.createElement(TableRow, {
             label: "Clear the list",
@@ -909,7 +1114,7 @@ var download = (()=>{
             title: "Instance"
         }, /* @__PURE__ */ React.createElement(TableRow, {
             label: "A cobalt instance does the downloading",
-            subLabel: "Use one you run yourself, or one whose owner lets apps use it (the public api.cobalt.tools doesn't). cobalt.tools lists how to find or host one. If it asks for a key, type it below."
+            subLabel: "Use one you run yourself, or one whose owner lets apps use it (the public api.cobalt.tools doesn't). If it asks for a key, type it below."
         })), /* @__PURE__ */ React.createElement(Stack, {
             spacing: 12
         }, /* @__PURE__ */ React.createElement(Field, {
@@ -919,7 +1124,7 @@ var download = (()=>{
                 store.server = v;
                 setCheck("");
             },
-            note: "The API address, for example https://cobalt-api.example.com"
+            note: "The API address, for example http://12.34.56.78:25565 or https://cobalt-api.example.com"
         }), /* @__PURE__ */ React.createElement(Field, {
             secret: true,
             label: "API key (only if the instance gave you one)",
@@ -945,8 +1150,8 @@ var download = (()=>{
         })), /* @__PURE__ */ React.createElement(TableRowGroup, {
             title: "In chat"
         }, /* @__PURE__ */ React.createElement(TableRow, {
-            label: "/download link [format]",
-            subLabel: "Type it in any chat. The format can be mp4, mp3, ogg, wav or opus, for example: /download https://youtu.be/\u2026 mp3. The file link is posted when it is ready."
+            label: "/download link [format] [post]",
+            subLabel: "Type it in any chat. The format can be mp4, mp3, ogg, wav or opus, for example: /download https://youtu.be/\u2026 mp3. The file is saved on your phone. Set post to true to post the link in the chat instead (it works for only a short while)."
         }))));
     }
     var ReactComponent = React.Component;
@@ -1024,28 +1229,39 @@ var download = (()=>{
             var _value, _value1;
             var parsed = parseInput("".concat((_value = value("link")) !== null && _value !== void 0 ? _value : "", " ").concat((_value1 = value("format")) !== null && _value1 !== void 0 ? _value1 : ""));
             var _value2, _kindOf, _ref;
-            var wanted = (_ref = (_kindOf = kindOf(String((_value2 = value("format")) !== null && _value2 !== void 0 ? _value2 : "").trim())) !== null && _kindOf !== void 0 ? _kindOf : parsed.kind) !== null && _ref !== void 0 ? _ref : KINDS.some((param)=>{
-                var [k] = param;
-                return k === store.kind;
-            }) ? String(store.kind) : "video";
+            var wanted = (_ref = (_kindOf = kindOf(String((_value2 = value("format")) !== null && _value2 !== void 0 ? _value2 : "").trim())) !== null && _kindOf !== void 0 ? _kindOf : parsed.kind) !== null && _ref !== void 0 ? _ref : currentKind();
+            var posting = value("post") === true || String(value("post")).toLowerCase() === "true";
             if (!parsed.url) return say("Add a link that starts with http:// or https://, for example `/download https://youtu.be/\u2026 mp3`");
             if (isSpotify(parsed.url)) return say(SPOTIFY_NOTE);
-            say("Getting the link\u2026 I'll post it here when it's ready.");
+            say(posting ? "Getting the link\u2026 I'll post it here when it's ready." : "Getting the file\u2026 it will be saved on your phone.");
             try {
                 var results = yield fetchFile(parsed.url, wanted);
-                results.forEach((r)=>remember(_object_spread_props(_object_spread({}, r), {
-                        url: parsed.url
-                    })));
+                remember({
+                    url: parsed.url,
+                    kind: wanted,
+                    name: results[0].name
+                });
                 if (unloaded) return;
-                return {
-                    content: results.map((r)=>r.link).join("\n"),
-                    tts: false,
-                    invalidEmojis: [],
-                    validNonShortcutEmojis: []
-                };
+                if (posting) {
+                    say("Posting the link. It only works for a short while.");
+                    return {
+                        content: results.map((r)=>r.link).join("\n"),
+                        tts: false,
+                        invalidEmojis: [],
+                        validNonShortcutEmojis: []
+                    };
+                }
+                for (var item of results){
+                    try {
+                        say((yield saveToPhone(item, wanted, ()=>{})));
+                    } catch (e) {
+                        var _e_message;
+                        say("Couldn't save ".concat(item.name, ": ").concat(String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e)));
+                    }
+                }
             } catch (e) {
-                var _e_message;
-                if (!unloaded) say("Download didn't work: ".concat(String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e)));
+                var _e_message1;
+                if (!unloaded) say("Download didn't work: ".concat(String((_e_message1 = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message1 !== void 0 ? _e_message1 : e)));
             }
         })();
     }
@@ -1056,7 +1272,7 @@ var download = (()=>{
             try {
                 unregister = bunny.api.commands.registerCommand({
                     name: "download",
-                    description: "Get a download link for a video or audio and post it",
+                    description: "Download a video or audio from a link and save it on your phone",
                     options: [
                         {
                             name: "link",
@@ -1068,6 +1284,12 @@ var download = (()=>{
                             name: "format",
                             description: "mp4, mp3, ogg, wav or opus (default: your setting)",
                             type: 3,
+                            required: false
+                        },
+                        {
+                            name: "post",
+                            description: "True to post the link in the chat instead of saving the file",
+                            type: 5,
                             required: false
                         }
                     ],
