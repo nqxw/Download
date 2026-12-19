@@ -1,0 +1,11 @@
+{
+    "name": "Download",
+    "description": "Get a download link for a video or audio from a link, using a cobalt instance, and post it in chat. No server of your own.",
+    "authors": [
+        {
+            "name": "sy"
+        }
+    ],
+    "main": "index.js",
+    "hash": "bf8294243e6e3989c67f095259b47cffdbb61494c9dbf03e003661165c1708a5"
+}
