@@ -370,7 +370,7 @@ var download = (()=>{
         }));
     }
     var store = vendetta.plugin.storage;
-    var BUILD = "build 2026-12-19 b";
+    var BUILD = "build 2026-12-19 c";
     var KINDS = [
         [
             "video",
@@ -674,6 +674,50 @@ var download = (()=>{
         var _name_split_pop, _MIME__toLowerCase;
         return (_MIME__toLowerCase = MIME[((_name_split_pop = name.split(".").pop()) !== null && _name_split_pop !== void 0 ? _name_split_pop : "").toLowerCase()]) !== null && _MIME__toLowerCase !== void 0 ? _MIME__toLowerCase : "application/octet-stream";
     };
+    var EXPIRED_NOTE = "The instance's link has already expired. Get a new link and save it right away.";
+    var EMPTY_NOTE = "The instance made a link but sent an empty file (0 bytes). On your own server this usually means ffmpeg isn't working there (the server console says so when it starts), or the site refused the server (YouTube often blocks hosting addresses). Try a TikTok or Twitter link: if that works, it's YouTube blocking the server. A lower video quality or an audio format may also work.";
+    var UNREACHABLE_NOTE = "The file couldn't be fetched. The link may have expired; get a new one.";
+    function probeStream(url) {
+        return new Promise((resolve, reject)=>{
+            var xhr = new XMLHttpRequest();
+            var done = false;
+            var finish = (then)=>{
+                if (done) return;
+                done = true;
+                try {
+                    xhr.abort();
+                } catch (e) {}
+                then();
+            };
+            var hasData = ()=>{
+                var _xhr_responseText;
+                return xhr.status >= 200 && xhr.status < 300 && String((_xhr_responseText = xhr.responseText) !== null && _xhr_responseText !== void 0 ? _xhr_responseText : "").length > 0;
+            };
+            var expected = ()=>{
+                var _xhr_getResponseHeader, _xhr_getResponseHeader1;
+                return Number(((_xhr_getResponseHeader = xhr.getResponseHeader) === null || _xhr_getResponseHeader === void 0 ? void 0 : _xhr_getResponseHeader.call(xhr, "Estimated-Content-Length")) || ((_xhr_getResponseHeader1 = xhr.getResponseHeader) === null || _xhr_getResponseHeader1 === void 0 ? void 0 : _xhr_getResponseHeader1.call(xhr, "Content-Length")) || 0) || 0;
+            };
+            var check = ()=>{
+                if (xhr.readyState >= 3 && hasData()) finish(()=>resolve({
+                        size: expected()
+                    }));
+            };
+            xhr.open("GET", url);
+            xhr.timeout = 9e4;
+            xhr.onreadystatechange = check;
+            xhr.onprogress = check;
+            xhr.onload = ()=>{
+                if (done) return;
+                if (hasData()) return finish(()=>resolve({
+                        size: expected()
+                    }));
+                finish(()=>reject(new Problem(xhr.status === 404 || xhr.status === 403 ? EXPIRED_NOTE : xhr.status >= 400 && xhr.status < 500 ? "The instance refused the file (".concat(xhr.status, ").") : EMPTY_NOTE)));
+            };
+            xhr.onerror = ()=>finish(()=>reject(new Problem(UNREACHABLE_NOTE)));
+            xhr.ontimeout = ()=>finish(()=>reject(new Problem("The instance took too long to start the file. Try again, or a lower quality.")));
+            xhr.send();
+        });
+    }
     function downloadBlob(url, onPercent) {
         return new Promise((resolve, reject)=>{
             var xhr = new XMLHttpRequest();
@@ -683,8 +727,8 @@ var download = (()=>{
             xhr.onprogress = (e)=>{
                 if ((e === null || e === void 0 ? void 0 : e.lengthComputable) && e.total > 0) onPercent(Math.min(100, Math.round(e.loaded / e.total * 100)));
             };
-            xhr.onload = ()=>xhr.status >= 200 && xhr.status < 300 && xhr.response ? resolve(xhr.response) : reject(new Problem(xhr.status === 404 || xhr.status === 403 ? "The instance's link has already expired. Get a new link and save it right away." : "The file couldn't be fetched (".concat(xhr.status, ")")));
-            xhr.onerror = ()=>reject(new Problem("The file couldn't be fetched. The link may have expired; get a new one."));
+            xhr.onload = ()=>xhr.status >= 200 && xhr.status < 300 && xhr.response ? resolve(xhr.response) : reject(new Problem(xhr.status === 404 || xhr.status === 403 ? EXPIRED_NOTE : xhr.status >= 500 ? EMPTY_NOTE : "The file couldn't be fetched (".concat(xhr.status, ")")));
+            xhr.onerror = ()=>reject(new Problem(UNREACHABLE_NOTE));
             xhr.ontimeout = ()=>reject(new Problem("The download took too long"));
             xhr.send();
         });
@@ -710,6 +754,7 @@ var download = (()=>{
             var blob = yield downloadBlob(item.link, (p)=>onNote("Downloading… ".concat(p, "%")));
             try {
                 var _files_getConstants;
+                if (!blob.size) throw new Problem(EMPTY_NOTE);
                 if (blob.size > MAX_COPY_BYTES) throw new Problem("That file is ".concat(Math.round(blob.size / 1048576), " MB, more than the ").concat(MAX_COPY_BYTES / 1048576, ' MB that can be saved from inside the app. Use "Open or save" instead.'));
                 onNote("Preparing the file\u2026");
                 var name = safeName(item.name, "download");
@@ -753,6 +798,8 @@ var download = (()=>{
             var video = kind === "video" && !/\.(mp3|ogg|wav|opus|m4a)$/i.test(item.name);
             var saver = video && store.saver !== "screen" ? find("downloadMediaAsset") : void 0;
             if (typeof (saver === null || saver === void 0 ? void 0 : saver.downloadMediaAsset) === "function") {
+                onNote("Checking the file\u2026");
+                yield probeStream(item.link);
                 try {
                     onNote("Saving to your phone\u2026");
                     yield saver.downloadMediaAsset(item.link, 0);
@@ -817,6 +864,7 @@ var download = (()=>{
             invalidEmojis: [],
             validNonShortcutEmojis: []
         });
+    var megabytes = (n)=>n >= 1048576 ? "".concat((n / 1048576).toFixed(1), " MB") : "".concat(Math.max(1, Math.round(n / 1024)), " KB");
     var copy = (text)=>{
         try {
             clipboard.setString(text);
@@ -1075,6 +1123,19 @@ var download = (()=>{
                     var _run_kind;
                     saveItem(r, (_run_kind = run.kind) !== null && _run_kind !== void 0 ? _run_kind : kind);
                 }
+            }), /* @__PURE__ */ React.createElement(TableRow, {
+                label: many ? "Check the file: ".concat(r.name) : "Check the file",
+                subLabel: n === 0 ? "Makes sure the link really has a file (not 0 bytes)" : void 0,
+                onPress: ()=>_async_to_generator(function*() {
+                        setNote("Checking the file\u2026");
+                        try {
+                            var { size } = yield probeStream(r.link);
+                            setNote("The file is there".concat(size ? " (about ".concat(megabytes(size), ")") : "", "."));
+                        } catch (e) {
+                            var _e_message;
+                            setNote(String((_e_message = e === null || e === void 0 ? void 0 : e.message) !== null && _e_message !== void 0 ? _e_message : e));
+                        }
+                    })()
             }), /* @__PURE__ */ React.createElement(TableRow, {
                 label: many ? "Copy link: ".concat(r.name) : "Copy link",
                 subLabel: n === 0 ? "The link stops working after a short while" : void 0,
