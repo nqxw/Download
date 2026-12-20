@@ -370,7 +370,7 @@ var download = (()=>{
         }));
     }
     var store = vendetta.plugin.storage;
-    var BUILD = "build 2026-12-19 c";
+    var BUILD = "build 2026-12-20 a";
     var KINDS = [
         [
             "video",
@@ -513,14 +513,16 @@ var download = (()=>{
             });
         });
     function explain(code) {
-        if (/auth\.key\.(not_found|invalid)|auth.*invalid/.test(code)) return "The API key was refused. Check it against the instance's keys.json.";
-        if (/api\.auth/.test(code)) return "This instance needs an API key, or doesn't accept requests from apps. Type the key under Instance, or use your own instance.";
-        if (/rate_exceeded/.test(code)) return "Too many requests. Wait a minute and try again.";
-        if (/link\.(invalid|unsupported)|service\.unsupported/.test(code)) return "That link isn't one this instance can download.";
-        if (/too_long|duration/.test(code)) return "That video is longer than this instance allows.";
-        if (/(private|unavailable|age|login|region)/.test(code)) return "That video is private, unavailable here, age-restricted or needs a sign-in. This plugin doesn't get around that.";
-        if (/youtube/.test(code)) return "The instance couldn't get that YouTube video right now (YouTube often blocks instances). Try again later.";
-        if (/fetch|empty|no_matching/.test(code)) return "The instance couldn't find a downloadable file at that link.";
+        var tag = " (code: ".concat(code, ")");
+        if (/auth\.key\.(not_found|invalid)|auth.*invalid/.test(code)) return "The API key was refused. Check it against the instance's keys.json." + tag;
+        if (/api\.auth/.test(code)) return "This instance needs an API key, or doesn't accept requests from apps. Type the key under Instance, or use your own instance." + tag;
+        if (/rate_exceeded/.test(code)) return "Too many requests. Wait a minute and try again." + tag;
+        if (/link\.(invalid|unsupported)|service\.unsupported/.test(code)) return "That link isn't one this instance can download." + tag;
+        if (/too_long|duration/.test(code)) return "That video is longer than this instance allows." + tag;
+        if (/(private|unavailable|age|login|region)/.test(code)) return "The instance says that video is private, unavailable, age-restricted or needs a sign-in. On YouTube this is also what a blocked server address looks like. This plugin doesn't get around it." + tag;
+        if (/youtube/.test(code)) return "The instance couldn't get that YouTube video. YouTube often blocks hosting addresses, and YouTube also needs Node 22 or 24 on your server (check its console for a line starting with [!] YouTube is off)." + tag;
+        if (/fetch\.(fail|critical)|fetch\.rate|connect|timeout/.test(code)) return "The instance couldn't reach the site or get the video from it. If it's your own server, check its console for errors, and try a TikTok or Twitter link to see whether the server works at all." + tag;
+        if (/fetch|empty|no_matching/.test(code)) return "The instance reached the site but found nothing it can download at that link (for YouTube this often means it was blocked). Try another link, or a TikTok or Twitter one." + tag;
         return 'The instance answered with "'.concat(code, '".');
     }
     function ask(body) {
